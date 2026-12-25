@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <title>Diabetes Tagebuch</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://world.openfoodfacts.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#1b1714">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
@@ -51,11 +51,29 @@ details{margin:0 0 16px}summary{cursor:pointer;font-weight:700;min-height:48px;p
 .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;border-bottom:1px solid var(--line);align-items:center}.it .e{border:0}.it>button:last-child{min-width:52px;padding:0;color:var(--bad);font-size:24px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:6px 0 12px}
 .g input{font-size:40px;font-weight:700;min-height:84px;text-align:center}.chk{display:flex;gap:12px;align-items:center;min-height:52px}.chk input{width:30px;min-height:30px;height:30px;flex:none}video{width:100%;border-radius:14px;background:#000;aspect-ratio:4/3;object-fit:cover}#tst{background:#5b21b6;color:#fff;text-align:center;padding:10px 16px;font-weight:700}
 @media(max-width:380px){.pick button{font-size:19px;padding:12px}}
+/* Spalten richten sich nach der Schriftgröße: bei Vergrößerung wird umgebrochen statt abgeschnitten */
+nav[hidden]{display:none}nav{display:flex;flex-wrap:wrap}nav button{flex:1 1 auto}
+.pick,.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,7.6em),1fr))}.row{align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.4em),1fr))}.row.t{grid-template-columns:repeat(auto-fit,minmax(min(100%,5em),1fr))}
+.three{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,5em),1fr));margin-bottom:12px}.three button{padding:8px 4px}.three button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+h1,h2,label,.w,.when{overflow-wrap:anywhere}h1,h2,label{hyphens:auto}.head{flex-wrap:wrap}.head h1{margin:8px 0;outline:none;font-size:27px}label input,label select,label textarea{margin-top:5px}h1:focus,dialog h2:focus{outline:none}.when{margin:8px 0 10px;padding:0}.when button{min-height:48px}
+button{border-color:var(--mut)}.sug button{border-color:var(--mut)}.mut,.sug button span,.pick button span{font-size:18px}label small{font-size:17px}
+.step{display:flex;flex-wrap:wrap}.step button{flex:0 0 64px}.step input{flex:1 1 5.2em;order:0}
+.f .top{grid-template-columns:minmax(0,1fr) auto}.f .top>div{grid-column:1/-1}.f .top .v{font-size:34px}
+input[aria-invalid=true]{border:3px solid var(--bad)}.w ul,dialog ul{margin:0;padding-left:1.2em}.w button{background:#fff;color:#1b1714;border-color:#1b1714;margin-top:8px}.w.o{background:var(--soft);color:var(--ink);border:2px solid var(--mut)}.w>button{width:100%}.w.o button{display:block;width:100%}
+.dose p{margin:0 0 8px}.dose details{margin:8px 0 0;border-top:2px solid #ffffff66}.dose summary{padding:12px 0 6px}.dose dl{border:0;padding:0}.dose.later{background:#5a4a40}.dose.later .z{font-size:40px}.dose label small{color:#fff}.dose .step button,.dose .step input{background:var(--bg);color:var(--ink)}
+#bas{scroll-margin-bottom:110px}#giv{scroll-margin-bottom:110px;margin-bottom:18px}#pan{scroll-margin-top:12px}
+#bar{flex-wrap:wrap;position:fixed;inset:auto 0 0 0;z-index:5;background:var(--bg);border-top:3px solid var(--ink);display:flex;gap:10px;padding:10px max(12px,calc(50% - 348px))}#bar[hidden]{display:none}#bar button{min-height:64px}#bd{flex:1 1 7.5em;text-align:left;border:0;padding:2px 6px;line-height:1.2}#bd b{display:block;font-size:28px;color:var(--mealt)}#bd span{font-weight:400;font-size:17px;display:block}#bn{flex:0 1 auto;min-width:min(7.2em,100%);font-size:21px}#bar.r{background:#b3001b;color:#fff}#bar.r #bd,#bar.r #bd b{background:none;color:#fff}#bar.r #bn{background:#fff;color:#1b1714}#bd{background:none}
+.mitbar{padding-bottom:120px}#msg{inset:8px 12px auto}#msg button{display:block;margin-top:8px;color:var(--ink)}
+dialog{border:3px solid var(--ink);border-radius:18px;background:var(--bg);color:var(--ink);padding:18px;width:min(92vw,520px)}dialog::backdrop{background:#000a}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style>
 <div id="tst" hidden>Testversion: nicht zum Spritzen verwenden</div>
 <div id="net" role="status" hidden></div>
 <main id="app"><h1>Diabetes Tagebuch</h1><p>Daten werden geladen …</p></main>
 <div id="msg" role="status" aria-live="polite" hidden></div>
+<dialog id="dlg"></dialog>
+<div id="sr" class="sr" role="status" aria-live="polite"></div>
+<div id="bar" hidden><button id="bd" data-a="todose"></button><button id="bn" class="pri" data-a="next">Weiter</button></div>
 <nav id="nav"><button data-v="home">Eintragen</button><button data-v="log">Tagebuch</button><button data-v="more">Werte</button><button data-v="fac">Faktoren</button></nav>
 <script src="calc.js"></script>
 <script src="food.js"></script>
