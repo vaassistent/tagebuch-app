@@ -1,4 +1,5 @@
 {
+const VERSION = 2; // zusammen mit V in sw.js erhöhen
 const $ = id => document.getElementById(id), app = $('app');
 const SL = { frueh: 'Frühstück', mittag: 'Mittagessen', abend: 'Abendessen', snack: 'Snack', nacht: 'Zur Nacht' };
 const ORD = { frueh: 1, mittag: 2, snack: 3, abend: 4, nacht: 5 };
@@ -36,6 +37,7 @@ function render() {
   ({ home, log, more, fac, set: setup })[S.v]();
 }
 function soft() { // Neue Daten: offene Eingaben nicht anfassen
+  swap();
   if (S.F) { if (isBolus(S.F)) panel(); } else if (!S.P && S.v !== 'set') render();
 }
 
@@ -182,7 +184,7 @@ function facRow(k, l, u, st) {
   <details><summary>Verlauf (${H.length})</summary>${H.map((p, i) => `<div class="h"><span>${p.once ? 'Nur am' : 'Ab'} ${dK(p.from)}: <b>${nf(p.val)}</b></span>${H.filter(q => !q.once).length > 1 || p.once ? `<button data-pdel="${esc(p.id)}">${S.del === p.id ? 'Wirklich löschen?' : 'Löschen'}</button>` : ''}</div>`).join('')}</details></section>`;
 }
 function fac() {
-  app.innerHTML = `<h1>Faktoren</h1><p>Der Faktor sagt, wie viele Einheiten auf eine BE kommen. Änderungen bitte nur wie mit der Arztpraxis besprochen.</p>${!pReady ? '<p>Wird geladen …</p>' : ['frueh', 'mittag', 'abend', 'snack'].map(k => facRow(k, SL[k], '', .1)).join('') + `<h2>Enzyme</h2>` + facRow(...RULES.find(r => r[0] === 'enz')) + `<h2>Rechenregeln</h2>` + RULES.filter(r => r[0] !== 'enz').map(r => facRow(...r)).join('') + '<h2>Online-Sicherung</h2><button class="wide" data-a="set">Einstellungen öffnen</button>'}`;
+  app.innerHTML = `<h1>Faktoren</h1><p>Der Faktor sagt, wie viele Einheiten auf eine BE kommen. Änderungen bitte nur wie mit der Arztpraxis besprochen.</p>${!pReady ? '<p>Wird geladen …</p>' : ['frueh', 'mittag', 'abend', 'snack'].map(k => facRow(k, SL[k], '', .1)).join('') + `<h2>Enzyme</h2>` + facRow(...RULES.find(r => r[0] === 'enz')) + `<h2>Rechenregeln</h2>` + RULES.filter(r => r[0] !== 'enz').map(r => facRow(...r)).join('') + '<h2>Online-Sicherung</h2><button class="wide" data-a="set">Einstellungen öffnen</button>' + `<p class="mut" style="margin-top:20px">Version ${VERSION}</p>`}`;
 }
 function pWarn() { const P = S.P, el = $('pw'); if (!el) return; const v = val(P.v), o = pm(P.key, today()); el.innerHTML = v == null || v <= 0 ? W('Bitte eine Zahl größer als 0 eingeben', '', 1) : o && (v > o * 1.5 || v < o / 1.5) ? W('Große Änderung', `Bisher galt ${nf(o)}. Ist das so besprochen?`) : ''; }
 
@@ -322,6 +324,16 @@ document.addEventListener('submit', async ev => {
   } catch (e) { const t = $('tok')?.value; setup(CODE[e?.code] || 'Verbinden hat nicht geklappt.'); $('repo').value = repo; if (t) $('tok').value = t; }
 });
 document.addEventListener('click', async ev => { const a = ev.target.closest('[data-a]')?.dataset.a; if (a === 'set') setup(); if (a === 'now') { const r = await push(); setup(r.state === 'ok' ? '' : CODE[r.code]); if (r.state === 'ok') say('Abgeglichen'); } });
+// Neue Fassung: beim Öffnen und Zurückkehren suchen, nie mitten in einer Eingabe wechseln
+let fresh = false;
+const swap = () => { if (fresh && !S.F && !S.P && S.v !== 'set' && !saving) { fresh = false; location.reload(); } };
+async function updates() {
+  const sw = navigator.serviceWorker; if (!sw) return;
+  const had = !!sw.controller; sw.addEventListener('controllerchange', () => { if (had || updates.on) { fresh = true; swap(); } updates.on = true; });
+  const reg = await sw.register('sw.js', { updateViaCache: 'none' }).catch(() => null); if (!reg) return;
+  const look = () => { if (!document.hidden) { swap(); if (navigator.onLine) reg.update().catch(() => {}); } };
+  document.addEventListener('visibilitychange', look); addEventListener('online', look); setInterval(look, 1800000);
+}
 async function boot() {
   try { cfg = await Sync.meta('cfg') || null; await reload(); } catch { return net('Der Speicher dieses Geräts ist nicht erreichbar. Bitte die App neu öffnen und nicht im privaten Modus nutzen.'); }
   if (!cfg && !params.length) setup(); else render();
@@ -330,7 +342,7 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) push(); });
   setInterval(() => { if (!document.hidden) push(); }, 300000);
   navigator.serviceWorker?.addEventListener('message', async () => { await reload(); await status(); soft(); });
-  navigator.serviceWorker?.register('sw.js');
+  updates();
 }
 boot();
 }

@@ -1,5 +1,5 @@
 // Legt die App komplett auf dem Gerät ab, damit sie ohne Internet startet.
-const V = 'tagebuch-v1';
+const V = 'tagebuch-v2';
 const FILES = ['./', 'index.html', 'calc.js', 'sync.js', 'app.js', 'xlsx.full.min.js', 'f400.woff2', 'f700.woff2', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 importScripts('sync.js');
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
