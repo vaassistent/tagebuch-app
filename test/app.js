@@ -1,5 +1,5 @@
 {
-const VERSION = 4; // zusammen mit V in sw.js erhöhen
+const VERSION = 5; // zusammen mit V in sw.js erhöhen
 const $ = id => document.getElementById(id), app = $('app');
 const SL = { frueh: 'Frühstück', mittag: 'Mittagessen', abend: 'Abendessen', snack: 'Snack', nacht: 'Zur Nacht' };
 const ORD = { frueh: 1, mittag: 2, snack: 3, abend: 4, nacht: 5 };
@@ -27,6 +27,7 @@ const pm = (k, d) => Calc.param(params, k, d);
 const all = () => Object.values(months).flatMap(x => Object.entries(x || {}).filter(([, e]) => e && !e.del).map(([id, e]) => ({ ...e, id })));
 const ofDay = d => all().filter(e => e.d === d);
 const isBolus = e => e.k === 'meal' || e.k === 'night';
+const wiz = F => !!F && isBolus(F) && !F.edit; // Neue Mahlzeiten: Schritt für Schritt, F.s = 1 bis 3
 
 let undo = null, lock = 0;
 function say(t, ms = 6000, fn = null) { const m = $('msg'); undo = fn; m.textContent = t; if (fn) { const b = document.createElement('button'); b.textContent = 'Rückgängig'; b.dataset.a = 'undo'; m.append(b); } m.hidden = false; clearTimeout(say.t); say.t = setTimeout(() => m.hidden = true, ms); }
@@ -35,10 +36,10 @@ function net(t) { $('net').textContent = t || ''; $('net').hidden = !t; }
 /* ---------- Ansichten ---------- */
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.setAttribute('aria-current', b.dataset.v === S.v));
-  if (S.U) foodView(); else if (S.F) isBolus(S.F) ? formView() : moreForm(); else ({ home, log, more, fac, set: setup })[S.v]();
+  if (S.U) foodView(); else if (S.F) wiz(S.F) ? wizView() : isBolus(S.F) ? formView() : moreForm(); else ({ home, log, more, fac, set: setup })[S.v]();
   bar(); arm(); $('sr').textContent = '';
   // Neue Ansicht: Überschrift fokussieren, damit Vorleser wissen, wo man ist
-  const key = [S.v, S.F && S.F.slot + S.F.k + S.F.edit, S.U?.t].join(); if (key !== render.k) { render.k = key; const h = app.querySelector('h1'); if (h && document.activeElement?.tagName !== 'INPUT') { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+  const key = [S.v, S.F && S.F.slot + S.F.k + S.F.edit + S.F.s, S.U?.t].join(); if (key !== render.k) { render.k = key; const h = app.querySelector('h1'); if (h && document.activeElement?.tagName !== 'INPUT') { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
 }
 function soft() { // Neue Daten: offene Eingaben nicht anfassen
   swap();
@@ -46,16 +47,31 @@ function soft() { // Neue Daten: offene Eingaben nicht anfassen
   if (S.F) { if (isBolus(S.F)) panel(); } else if (!S.P && S.v !== 'set') render();
 }
 
-function home() {
-  const t = ofDay(today());
-  const st = s => { const e = t.filter(e => e.slot === s && isBolus(e)); return e.length ? e.map(x => `✓ ${x.t ? x.t + ' Uhr: ' : ''}${x.ie == null ? 'ohne Dosis' : nf(x.ie) + ' IE'}${x.basal ? `, ${x.bn || 'Tresiba'} ${nf(x.basal)} IE` : ''}`).join(', ') : 'Noch nicht eingetragen'; }, D = Object.entries(drafts());
-  app.innerHTML = `<h1>Was möchtest du eintragen?</h1>${D.map(([k, d]) => `<div class="w"><b>${SL[d.F.slot] || KIND[d.F.k]}${d.F.edit ? ` vom ${dK(d.F.orig.d)}, Änderung` : ''} noch nicht gespeichert</b>Begonnen um ${new Date(d.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.<div class="two" style="margin-bottom:0"><button data-a="resume" data-k="${esc(k)}">Weiter eintragen</button><button data-a="drop" data-k="${esc(k)}">Verwerfen</button></div></div>`).join('')}<div class="pick">${['frueh', 'mittag', 'abend', 'snack'].map(s => `<button data-new="${s}">${SL[s]}<span>${esc(st(s))}</span></button>`).join('')}<button class="n" data-new="nacht">Zur Nacht<span>${esc(st('nacht'))}</span></button></div>
-  <h2>${dDe(today())}</h2>${dayList(t) || '<p class="mut">Heute gibt es noch keine Einträge.</p>'}<button class="e" data-a="set" style="margin-top:24px;border:0"><span class="mut" id="st">${esc(stText())}</span></button>`;
+/* Startseite: Tagesplan, die nächste offene Mahlzeit steht groß da */
+const PLAN = ['frueh', 'mittag', 'abend', 'nacht'], BIS = { frueh: 11, mittag: 16, abend: 21, nacht: 24 }; // bis zu dieser Stunde gilt die Mahlzeit als „als Nächstes“
+const fertig = (d, s) => ofDay(d).some(e => e.slot === s && isBolus(e) && (e.ie != null || e.basal));
+function plan() { const h = new Date().getHours(), d = today(), alt = h < 4 && !fertig(gestern(), 'nacht'); return { h, alt, next: alt ? 'nacht' : PLAN.find(s => h < BIS[s] && !fertig(d, s)) }; }
+function lastDose() {
+  const at = Date.now(), e = all().filter(e => isBolus(e) && e.ie > 0 && e.t).map(e => ({ e, m: Math.floor((at - Date.parse(`${e.d}T${e.t}`)) / 6e4) })).filter(x => x.m >= 0 && x.m < 1440).sort((a, b) => a.m - b.m)[0];
+  return e ? `Letzte Dosis: ${nf(e.e.ie)} IE ${e.m < 1 ? 'gerade eben' : `vor ${e.m >= 60 ? Math.floor(e.m / 60) + ' Std. ' : ''}${e.m % 60} Min.`}` : '';
 }
+function home() {
+  const t = ofDay(today()), D = Object.entries(drafts()), P = plan(); home.k = today() + P.next + P.alt;
+  const E = s => t.filter(e => e.slot === s && isBolus(e)).sort((a, b) => (a.t || '').localeCompare(b.t || ''));
+  const karte = s => { const o = P.alt ? null : E(s)[0]; return `<section class="next${s === 'nacht' ? ' n' : ''}"><span>${P.alt ? 'Noch offen von gestern' : o ? 'Dosis noch offen' : 'Als Nächstes'}</span><h2>${SL[s]}</h2>${o ? `<p>${[o.t && esc(o.t) + ' Uhr', o.bz && nf(o.bz) + ' mg/dl'].filter(Boolean).join(', ')}, ohne Dosis eingetragen</p>` : ''}<button class="big" ${o ? `data-edit="${esc(o.id)}"` : `data-new="${s}"`}>${o ? 'Eintrag ergänzen' : 'Jetzt eintragen'}</button><p id="ld">${lastDose()}</p></section>`; };
+  const zeile = s => E(s).map(e => `<button class="pl" data-edit="${esc(e.id)}"><span><b>${SL[s]}</b><small>${[e.t && esc(e.t) + ' Uhr', e.bz && nf(e.bz) + ' mg/dl', e.basal && `${esc(e.bn || 'Tresiba')} ${nf(e.basal)} IE`].filter(Boolean).join(', ')}</small></span><b class="i${s === 'nacht' ? ' n' : ''}">${e.ie == null && !e.basal ? 'ohne Dosis' : `✓ ${nf(e.ie ?? 0)} IE`}</b></button>`).join('') || `<button class="pl" data-new="${s}"><b>${SL[s]}</b><small>${P.h < BIS[s] ? 'noch offen' : 'nicht eingetragen'}</small></button>`;
+  const rest = t.filter(e => !isBolus(e) || !PLAN.includes(e.slot));
+  app.innerHTML = `<h1>${dDe(today())}</h1>${D.map(([k, d]) => `<div class="w"><b>${SL[d.F.slot] || KIND[d.F.k]}${d.F.edit ? ` vom ${dK(d.F.orig.d)}, Änderung` : ''} noch nicht gespeichert</b>Begonnen um ${new Date(d.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr.<div class="two" style="margin-bottom:0"><button data-a="resume" data-k="${esc(k)}">Weiter eintragen</button><button data-a="drop" data-k="${esc(k)}">Verwerfen</button></div></div>`).join('')}<div class="plan">${P.alt ? karte('nacht') : ''}${PLAN.map(s => !P.alt && s === P.next ? karte(s) : zeile(s)).join('')}</div>${P.next ? '' : '<p style="margin-top:14px"><b>Für heute ist nichts mehr offen.</b></p>'}<button class="wide big" data-new="snack" style="margin-top:16px">Snack eintragen</button>
+  ${rest.length ? `<h2>Außerdem heute</h2>${dayList(rest)}` : ''}<button class="e" data-a="set" style="margin-top:24px;border:0"><span class="mut" id="st">${esc(stText())}</span></button>`;
+}
+setInterval(() => { // Zeitangabe und nächste Mahlzeit frisch halten
+  if (S.v !== 'home' || S.F || S.U || S.P || document.hidden || $('dlg').open || !$('st') || !pReady) return; const P = plan();
+  if (today() + P.next + P.alt !== home.k) render(); else if ($('ld')) $('ld').textContent = lastDose();
+}, 30000);
 
 function newForm(slot) {
   const night = slot === 'nacht'; if (resume(slot)) return;
-  S.F = { k: night ? 'night' : 'meal', slot, d: '', t: '', x: {}, ie: '', enz: '', basal: '', tIe: false, tEnz: false, tBa: false, p: null, edit: null, d0: today(), it: [], man: {}, fav: null };
+  S.F = { k: night ? 'night' : 'meal', slot, d: '', t: '', x: {}, ie: '', enz: '', basal: '', tIe: false, tEnz: false, tBa: false, p: null, edit: null, d0: today(), it: [], man: {}, fav: null, s: 1 };
   if (night && new Date().getHours() < 4) { S.F.d = gestern(); S.F.t = '23:59'; } // nach Mitternacht gehört der Eintrag zum Vorabend
   render(); scrollTo(0, 0);
 }
@@ -77,10 +93,10 @@ const NUT = ['kh', 'fat', 'pr', 'kc'];
 const inp = (id, l, u, mode = 'decimal') => `<label for="${id}">${l}<small>${u}</small><input id="${id}" data-x="${id}" inputmode="${mode}" autocomplete="off" value="${esc(S.F.x[id])}"></label>`;
 const step = (id, v, s, was = 'Wert') => `<div class="step"><button data-step="${id}" data-by="-${s}" aria-label="${was} um ${nf(s)} verringern">−</button><input id="${id}" data-g="${id}" inputmode="decimal" autocomplete="off" value="${esc(v)}"><button data-step="${id}" data-by="${s}" aria-label="${was} um ${nf(s)} erhöhen">+</button></div>`;
 /* ---------- Rückfragen, Entwurf, Zurück-Taste ---------- */
-function ask(title, body, yes, no) { // true, false oder null (abgebrochen)
+function ask(title, body, yes, no, ab) { // true, false oder null (abgebrochen)
   return new Promise(ok => {
-    const d = $('dlg'); d.innerHTML = `<h2 style="margin-top:0" tabindex="-1">${title}</h2>${body}<div class="btns"><button value="n" class="pri big">${no}</button><button value="y">${yes}</button></div>`;
-    let r = null; d.onclick = e => { const b = e.target.closest('button'); if (b) { r = b.value === 'y'; d.close(); } }; d.onclose = () => ok(r); d.showModal(); d.querySelector('h2').focus();
+    const d = $('dlg'); d.innerHTML = `<h2 style="margin-top:0" tabindex="-1">${title}</h2>${body}<div class="btns"><button value="n" class="pri big">${no}</button><button value="y">${yes}</button>${ab ? `<button value="x">${ab}</button>` : ''}</div>`;
+    let r = null; d.onclick = e => { const b = e.target.closest('button'); if (b) { r = b.value === 'x' ? null : b.value === 'y'; d.close(); } }; d.onclose = () => ok(r); d.showModal(); d.querySelector('h2').focus();
   });
 }
 const DK = 'entwurf' + (Sync.TEST ? '-test' : '');
@@ -89,14 +105,14 @@ const dkey = F => F.edit || F.slot || F.k; // je Formular ein eigener Entwurf
 function drafts() { try { const o = JSON.parse(localStorage.getItem(DK) || '{}'); return Object.fromEntries(Object.entries(o).filter(([, d]) => d?.F && Date.now() - d.at < 12 * 36e5)); } catch { return {}; } }
 function setDraft(k, F) { try { const o = drafts(); if (F) o[k] = { F, at: o[k]?.at || Date.now() }; else delete o[k]; localStorage.setItem(DK, JSON.stringify(o)); } catch {} }
 const keep = () => { if (S.F && dirty(S.F)) setDraft(dkey(S.F), S.F); };
-const resume = k => { const d = drafts()[k]; if (!d) return false; S.F = d.F; render(); scrollTo(0, 0); return true; };
+const resume = k => { const d = drafts()[k]; if (!d) return false; S.F = d.F; if (wiz(S.F)) S.F.s ||= 1; render(); scrollTo(0, 0); return true; };
 async function closeForm() {
   if (dirty(S.F) && await ask('Eingaben verwerfen?', '<p>Was du eingetragen hast, ist noch nicht gespeichert.</p>', 'Verwerfen', 'Weiter eintragen') !== true) return;
   setDraft(dkey(S.F)); S.F = null; render(); scrollTo(0, 0);
 }
 addEventListener('popstate', () => { // Zurück-Taste: genau ein Schritt
   if ($('dlg').open) { $('dlg').close(); return arm(); }
-  if (S.U) stepBack(); else if (S.F) { keep(); S.F = null; render(); } else if (S.P) { S.P = null; render(); } else if (S.v !== 'home') { S.v = 'home'; render(); }
+  if (S.U) stepBack(); else if (wiz(S.F) && S.F.s > 1) prev(); else if (S.F) { keep(); S.F = null; render(); } else if (S.P) { S.P = null; render(); } else if (S.v !== 'home') { S.v = 'home'; render(); }
 });
 function arm() { const deep = S.U || S.F || S.P || S.v !== 'home'; if (deep && !history.state?.tief) history.pushState({ tief: 1 }, ''); }
 
@@ -119,6 +135,50 @@ function formView() {
   panel(); hint();
 }
 
+/* Schritt für Schritt. Alle Felder sind immer vorhanden, sichtbar ist nur der aktuelle Schritt */
+const voll = F => F.it.length > 0 || !!F.hand || !F.nix && NUT.some(k => String(F.x[k] ?? '').trim());
+function wizView() {
+  const F = S.F, n = F.k === 'night', s = F.s, v = !n && voll(F), sec = (k, h) => `<section data-s="${k}" ${k === s ? '' : 'hidden'}>${h}</section>`;
+  const h1 = s === 1 ? 'Wie hoch ist dein Blutzucker?' : n ? (s === 2 ? 'Korrektur zur Nacht' : 'Langzeitinsulin') : s === 2 ? (v ? 'Dein Essen' : 'Was isst du?') : 'Dosis';
+  const L = favList(F.slot), zeig = F.alle ? L : L.slice(0, 4), T = f => Food.sum(f.items.map(refresh));
+  const notiz = `<label for="note">Notiz<small>Bitte keine Namen eintragen</small><textarea id="note" data-x="note" rows="2">${esc(F.x.note)}</textarea></label>`;
+  const giv = `<div id="giv" ${F.am ? '' : 'hidden'}><label for="ie">Gespritzt: NovoRapid<small>IE</small></label>${step('ie', F.ie, .5, 'NovoRapid')}</div>`;
+  app.innerHTML = `<div class="head wh"><strong>${SL[F.slot]}</strong><button data-a="${s === 1 ? 'close' : 'prev'}">${s === 1 ? 'Abbrechen' : 'Zurück'}</button></div><div class="prog" role="img" aria-label="Schritt ${s} von 3">${[1, 2, 3].map(k => `<i class="${k <= s ? 'on' : ''}${n ? ' n' : ''}"></i>`).join('')}</div><h1 class="${s === 3 && !n ? 'sr' : 'wq'}">${h1}</h1>
+  ${sec(1, `${whenBox()}${dup()}<div class="bzf"><input id="bz" data-x="bz" inputmode="none" autocomplete="off" aria-label="Blutzucker in mg/dl" value="${esc(F.x.bz)}"><span>mg/dl</span></div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => `<button data-key="${k}">${k}</button>`).join('')}<button data-key="c">Leer</button><button data-key="0">0</button><button data-key="d" aria-label="Letzte Ziffer löschen">←</button></div>`)}
+  ${n ? `<div hidden><div id="wb"></div></div>${sec(2, `<div id="pan"></div><div id="w2" role="status"></div>${giv}`)}${sec(3, `<div id="w3" role="status"></div><div class="dose n" id="bas"><label for="basal" style="font-size:24px">Tresiba<small>IE</small></label>${step('basal', F.basal, .5, 'Tresiba')}</div>${F.calc == null ? '' : `<p>NovoRapid: <b>${val(F.ie) > 0 ? nf(val(F.ie)) + ' IE' : 'nicht gespritzt'}</b></p>`}<details ${F.x.note ? 'open' : ''}><summary>Notiz</summary>${notiz}</details>`)}`
+  : `${sec(2, `<div id="wb" role="status"></div>${v ? '' : `${zeig.length ? `<div class="fav">${zeig.map(f => `<button data-fav="${esc(f.id)}"><b>${esc(f.n)}</b><b class="g">${nf(T(f).kh)} g KH</b><span>${esc(itText(f.items))}</span></button>`).join('')}</div>${L.length > zeig.length ? `<button class="wide" data-a="alle" style="margin-bottom:14px">Alle ${L.length} Favoriten zeigen</button>` : ''}<strong>Etwas anderes</strong>` : '<p class="mut">Hier stehen später deine Favoriten.</p>'}<div class="two vier"><button data-u="find">Lebensmittel suchen</button><button data-u="scan">Barcode scannen</button><button data-a="hand">Werte selbst eintippen</button><button data-a="nix">Nichts essen</button></div>`}
+  <div ${v ? '' : 'hidden'}>${itemList(F.it)}<div id="hint"></div><div class="row k" style="margin-top:12px">${inp('kh', 'Kohlenhydrate', 'Gramm')}</div><div class="row t">${inp('fat', 'Fett', 'Gramm')}${inp('pr', 'Eiweiß', 'Gramm')}${inp('kc', 'Kalorien', 'kcal')}</div><div id="wb2" role="status"></div>${v ? `<strong>Noch etwas dazu</strong><div class="two"><button data-u="find">Lebensmittel suchen</button><button data-u="scan">Barcode scannen</button></div>${F.it.length ? '<button class="wide" data-u="favnew">Als Favorit merken</button>' : ''}` : ''}</div>`)}
+  ${sec(3, `<div id="pan"></div><div id="w2" role="status"></div>${giv}<div id="epan"></div><div class="sum"><div><span>Blutzucker<b>${val(F.x.bz) == null ? 'fehlt' : nf(val(F.x.bz)) + ' mg/dl'}</b></span><button data-go="1" aria-label="Blutzucker ändern">Ändern</button></div><div><span>Essen<b>${F.nix ? 'nichts' : esc(nf(val(F.x.kh)) || '–') + ' g KH'}</b>${F.it.length ? `<small>${esc(itText(F.it))}</small>` : ''}</span><button data-go="2" aria-label="Essen ändern">Ändern</button></div></div><details ${F.x.note || F.x.gap || F.tEnz ? 'open' : ''}><summary>Enzyme, Abstand, Notiz</summary><label for="enz">Enzyme genommen<small>Einheiten Enzyme</small></label>${step('enz', F.enz, 5000, 'Enzyme')}<p>${inp('gap', 'Tatsächlicher Spritz-Ess-Abstand', 'Minuten vor dem Essen')}</p>${notiz}</details>`)}`}`;
+  panel(); hint();
+}
+function go(k) { const F = S.F; if (k === 2 && F.nix) { F.nix = false; F.x.kh = ''; } if (k !== F.s) F.w = ''; F.s = k; keep(); render(); scrollTo(0, 0); }
+function prev() { const F = S.F; if (F.s === 2 && F.hand && !F.it.length && NUT.every(k => !String(F.x[k] ?? '').trim())) { F.hand = false; return go(2); } go(F.s === 3 && F.k === 'night' && val(F.x.bz) == null ? 1 : F.s - 1); }
+async function wnext() {
+  const F = S.F, n = F.k === 'night', last = F.s === 3; if (saving || $('dlg').open || performance.now() - since < (last ? 800 : 350)) return;
+  const raw = k => String(F.x[k] ?? '').trim(), bz = val(F.x.bz);
+  if (F.s === 1) {
+    if (raw('bz') && bz == null) return say('Blutzucker: nicht lesbar. Bitte nur Ziffern eingeben.');
+    if (F.hypo) {
+      const nur = !n && !voll(F), r = await ask(`Blutzucker ${nf(bz)} ist zu niedrig`, `<p>${HYPO}</p>`, 'Weiter zum Rechnen', nur ? 'Nur Blutzucker speichern' : 'Wert ändern', nur ? 'Wert ändern' : ''); if (S.F !== F || r === null || !r && !nur) return;
+      if (!r) { F.ie = F.enz = ''; $('ie').value = $('enz').value = ''; return save(); }
+    } else if (bz != null && (bz < 20 || bz > 500)) { if (await ask(`Blutzucker ${nf(bz)}: Stimmt das?`, '<p>Der Wert ist sehr ungewöhnlich.</p>', 'Ja, stimmt', 'Zurück und ändern') !== true || S.F !== F) return; }
+    return go(n && bz == null ? 3 : 2);
+  }
+  if (F.s === 2 && !n) {
+    const u = NUT.find(k => raw(k) && val(F.x[k]) == null); if (u) { say(`${FELD[u]}: nicht lesbar. Bitte nur Ziffern und ein Komma.`); return $(u).focus(); }
+    if (!raw('kh')) { say('Bitte die Kohlenhydrate eintragen. Ohne Kohlenhydrate eine 0.'); return $('kh').focus(); }
+    return go(3);
+  }
+  if (String(F.ie).trim() && val(F.ie) == null) { F.am = true; $('giv').hidden = false; say('Die gespritzte Dosis ist nicht lesbar.'); return $('ie').focus(); }
+  if (last) save(); else go(3);
+}
+function wbar() { // unten steht immer genau, was der Knopf tut
+  const F = S.F, n = F.k === 'night', s = F.s, g = val(F.ie), b = val(F.basal), dosis = n ? s === 2 : s === 3, v = n || s !== 2 || voll(F);
+  const m = s === 1 ? (!String(F.x.bz ?? '').trim() ? 'Weiter ohne Blutzucker' : n ? 'Weiter' : 'Weiter zum Essen') : !n && s === 2 ? 'Weiter zur Dosis' : n && s === 3 ? (b > 0 ? `${nf(b)} IE Tresiba gespritzt, speichern` : 'Ohne Tresiba speichern') : g > 0 ? `${nf(g)} IE gespritzt, ${n ? 'weiter' : 'speichern'}` : n ? 'Ohne NovoRapid weiter' : 'Ohne Insulin speichern';
+  $('bar').hidden = !v; $('bx').hidden = s === 1 || s === 2 && !n; $('ba').hidden = !dosis || !!F.am; $('bo').hidden = !(dosis ? g > 0 : b > 0); if ($('ba').hidden && $('bo').hidden) $('bx').hidden = true;
+  if (s + m !== mode) { mode = s + m; since = performance.now(); } if (!saving) $('bn').textContent = m;
+}
+
 const W = (t, x, r) => `<div class="w${r ? ' r' : ''}"><b>${t}</b>${x || ''}</div>`;
 const mi = s => String(s).replace('-', '−');
 const FELD = { bz: 'Blutzucker', kh: 'Kohlenhydrate', fat: 'Fett', pr: 'Eiweiß', kc: 'Kalorien' };
@@ -138,7 +198,7 @@ function panel() {
   if (F.edit && !(F.orig.ie > 0) && bz != null && bz !== F.orig.bz && F.d === today() && F.t === (F.orig.t || '')) near += `<div class="w o"><b>Neu gemessen?</b><button data-a="nowt">Uhrzeit auf ${now()} setzen</button></div>`;
   put1($('wb'), near); if ($('wb2')) put1($('wb2'), red(['fat', 'pr', 'kc']) + (fat > 120 ? W(`${nf(fat)} g Fett: Stimmt das?`, 'Das ist ungewöhnlich viel für eine Mahlzeit.') : ''));
   if (!n) enzymes(p, fat);
-  F.calc = null; F.sub = ''; F.hypo = hypo;
+  F.calc = null; F.sub = ''; F.hypo = hypo; const wz = wiz(F);
   const need = n ? [p.zw, p.div] : [p.f, p.be, p.zw, p.div];
   if (F.edit && !n && F.p && !(p.f > 0)) { el.innerHTML = W('Ohne Berechnung eingetragen', 'Zu diesem Eintrag ist kein Faktor gespeichert.'); return after(); }
   if (need.some(v => !(v > 0))) { el.innerHTML = W(pReady ? 'Ein Faktor fehlt' : 'Faktoren werden geladen …', pReady ? 'Bitte auf der Seite „Faktoren“ eintragen. Ohne ihn kann die App nicht rechnen.' : ''); return after(); }
@@ -146,7 +206,7 @@ function panel() {
   F.odd = bz != null && (bz < 20 || bz > 500) || kh > 120;
   F.sub = !any ? (n ? 'Blutzucker eintragen' : 'Blutzucker und KH eintragen') : hypo ? 'Jetzt nicht spritzen. Erst Traubenzucker und nachmessen.' : bz == null ? `Nur Mahlzeit: Blutzucker ${unl('bz') ? 'nicht lesbar' : 'fehlt'}` : !n && kh == null ? `Nur Korrektur: Kohlenhydrate ${unl('kh') ? 'nicht lesbar' : 'fehlen'}` : F.odd ? 'Bitte Eingaben prüfen' : n ? '' : Calc.gap(bz);
   const kz = r.ki < 0 ? '−' : '+', ka = nf(Math.abs(r.ki));
-  el.innerHTML = stacked() + `<div class="dose${hypo ? ' later' : ''}">${hypo ? 'Rechenwert für später: NovoRapid' : 'Berechnete Dosis NovoRapid'}<div class="z">${any ? nf(r.ie) : '–'} <small>IE</small></div>${F.sub ? `<p><b>${F.sub}</b></p>` : ''}${any ? `<p style="margin:0">Aus ${[bz != null && `${nf(bz)} mg/dl`, kh != null && `${nf(kh)} g KH`].filter(Boolean).join(' und ')}</p>
+  el.innerHTML = (wz && hypo ? W('Blutzucker zu niedrig', HYPO, 1) : '') + stacked() + `<div class="dose${hypo ? ' later' : n && wz ? ' n' : ''}">${hypo ? 'Rechenwert für später: NovoRapid' : 'Berechnete Dosis NovoRapid'}<div class="z">${any ? nf(r.ie) : '–'} <small>IE</small></div>${F.sub ? `<p><b>${F.sub}</b></p>` : ''}${any ? `<p style="margin:0" ${wz && !n ? 'hidden' : ''}>Aus ${[bz != null && `${nf(bz)} mg/dl`, kh != null && `${nf(kh)} g KH`].filter(Boolean).join(' und ')}</p>
   <details id="rw" ${S.rw ? 'open' : ''}><summary>Rechenweg</summary><dl>${kh != null ? `<dt>${nf(kh)} g ÷ ${nf(p.be)} = ${nf(r.be)} BE × Faktor ${nf(p.f)}</dt><dd>${nf(r.mzi)}</dd>` : ''}${bz != null ? `<dt>Korrektur (${nf(bz)} − ${nf(p.zw)}) ÷ ${nf(p.div)}</dt><dd>${kz}${ka}</dd>` : ''}<dt>Summe, gerundet auf 0,5</dt><dd>${mi(nf(n ? r.ki : r.sum))} → ${nf(r.ie)}</dd></dl></details>` : n ? '' : `<p style="margin:0">Es gilt Faktor ${nf(p.f)}.</p>`}</div>`;
   if (!F.tIe) { F.ie = F.calc == null || hypo ? '' : nf(F.calc); $('ie').value = F.ie; }
   if (n && !F.tBa) { F.basal = schonBasal() ? '' : nf(pm('basal', F.d || today())); $('basal').value = F.basal; }
@@ -157,10 +217,11 @@ const overMidnight = () => { const F = S.F; if (F && !F.edit && !F.d && F.d0 && 
 const put1 = (el, h) => { if (el._h !== h) { el.innerHTML = h; el._h = h; } }; // nur bei Änderung, damit Vorleser nicht wiederholen
 function enzymes(p, fat) {
   const F = S.F, ez = p.efg > 0 ? Calc.enzymes(fat, p.efg) : null;
+  if (wiz(F)) $('epan').innerHTML = F.nix ? '' : `<div class="ezr"><span>Enzyme<small>${ez == null ? (p.efg > 0 ? 'Fett ist nicht eingetragen' : 'Enzym-Faktor fehlt') : `für ${nf(fat)} g Fett`}</small></span><b>${ez == null ? '–' : nf(ez)}</b></div>`; else
   $('epan').innerHTML = `<div class="dose z2">Berechnete Enzyme<div class="z">${ez == null ? '–' : nf(ez)}</div>${ez == null ? (p.efg > 0 ? 'Bitte das Fett eintragen.' : 'Der Enzym-Faktor fehlt. Bitte auf der Seite „Faktoren“ eintragen.') : `${nf(fat)} g Fett × ${nf(p.efg)} = ${nf(fat * p.efg)}, gerundet auf 5.000`}</div>`;
   if (!F.tEnz) { F.enz = nf(ez); $('enz').value = F.enz; }
 }
-function after() { unusual(); bar(); clearTimeout(after.t); after.t = setTimeout(() => { if (S.F?.calc != null && !S.U) $('sr').textContent = `Berechnete Dosis ${nf(S.F.calc)} IE. ${S.F.sub}`; }, 1000); }
+function after() { unusual(); bar(); clearTimeout(after.t); after.t = setTimeout(() => { if (S.F?.calc != null && !S.U && (!wiz(S.F) || S.F.s === (S.F.k === 'night' ? 2 : 3))) $('sr').textContent = `Berechnete Dosis ${nf(S.F.calc)} IE. ${S.F.sub}`; }, 1000); }
 const schonBasal = () => { const F = S.F; return !F.edit && all().find(e => e.k === 'night' && e.basal > 0 && e.d === (F.d || today())); };
 const vorhanden = () => { const F = S.F; return F.edit || F.slot === 'snack' ? [] : all().filter(e => isBolus(e) && e.d === (F.d || today()) && e.slot === F.slot); };
 const doppelt = () => vorhanden().find(e => e.ie > 0);
@@ -168,10 +229,14 @@ function recent() { // Insulin der letzten 4 Stunden
   const F = S.F, d = F.d || today(); if (F.edit || (d !== today() && !F.t)) return []; const at = Date.parse(`${d}T${F.t || now()}`);
   return all().filter(e => isBolus(e) && e.ie > 0 && e.t).map(e => ({ e, h: (at - Date.parse(`${e.d}T${e.t}`)) / 36e5 })).filter(x => x.h >= 0 && x.h < 4).sort((a, b) => b.h - a.h).map(x => x.e);
 }
-function stacked() {
-  const F = S.F, same = doppelt(), R = recent(); let w = '';
+function dup() {
+  const F = S.F, same = doppelt(); let w = '';
   if (same) w += W(`${SL[F.slot]} ist schon eingetragen`, `${same.t ? 'Um ' + esc(same.t) + ' Uhr' : 'An diesem Tag'}${same.ie == null ? '' : ' mit ' + nf(same.ie) + ' IE'}. Bitte nicht doppelt spritzen.`);
   else { const o = vorhanden()[0]; if (o && F.k === 'meal') w += `<div class="w o"><b>${SL[F.slot]} ist schon ohne Dosis eingetragen</b>${o.t ? 'Um ' + esc(o.t) + ' Uhr. ' : ''}Du kannst die Dosis dort nachtragen.<button data-edit="${esc(o.id)}">Diesen Eintrag ergänzen</button></div>`; }
+  return w;
+}
+function stacked() {
+  const same = doppelt(), R = recent(); let w = dup();
   if (R.length && !(R.length === 1 && same && R[0].id === same.id)) w += W(`Letzte 4 Stunden: ${nf(R.reduce((a, e) => a + e.ie, 0))} IE gespritzt`, `${R.map(e => `${esc(e.t)} Uhr: ${nf(e.ie)} IE`).join(', ')}. Das kann noch wirken und ist nicht abgezogen.`);
   return w;
 }
@@ -185,8 +250,8 @@ function unusual() {
   if (g != null) {
     const u = usual();
     if (F.calc != null && Math.abs(g - F.calc) >= .5) w += `<div class="w o"><b>Berechnet ${nf(F.calc)}, eingetragen ${nf(g)}</b>${F.edit ? 'Nur ändern, wenn wirklich anders gespritzt wurde.' : ''}${F.hypo ? '' : `<button data-a="take">${nf(F.calc)} IE übernehmen</button>`}</div>`;
-    if (F.odd) ; else if (g > u.hi + .5) w += W('Ungewöhnlich hohe Dosis', `${u.nm ? `Bisher höchstens ${nf(u.hi)} IE (${u.nm}). ` : ''}Bitte Eingaben prüfen.`);
-    else if (F.k === 'meal' && g > 0 && g < u.lo && val(F.x.kh) > 0 && bz >= 80) w += W('Ungewöhnlich niedrige Dosis', `Bisher mindestens ${nf(u.lo)} IE (${u.nm}). Bitte Eingaben prüfen.`);
+    if (F.odd) ; else if (g > u.hi + .5) w += W('Ungewöhnlich hohe Dosis', `${u.nm ? `Bisher höchstens ${nf(u.hi)} IE${u.nm === SL[F.slot] ? '' : ` (${u.nm})`}. ` : ''}Bitte Eingaben prüfen.`);
+    else if (F.k === 'meal' && g > 0 && g < u.lo && val(F.x.kh) > 0 && bz >= 80) w += W('Ungewöhnlich niedrige Dosis', `Bisher mindestens ${nf(u.lo)} IE${u.nm === SL[F.slot] ? '' : ` (${u.nm})`}. Bitte Eingaben prüfen.`);
   } else if (String(F.ie).trim()) w = W('Dosis: Zahl nicht lesbar', '', 1);
   else if (F.calc > 0 && !F.hypo) w = `<div class="w"><b>Noch keine gespritzte Dosis eingetragen</b><button data-a="take">${nf(F.calc)} IE übernehmen</button></div>`;
   put1(el, w);
@@ -199,13 +264,14 @@ const vis = id => { const i = $(id); if (!i) return true; const r = i.getBoundin
 const nextField = () => { const F = S.F, n = F.k === 'night', key = F.calc + '|' + F.ie; if (vis('ie')) F.sah = key; if (n) return F.sah !== key ? 'ie' : vis('basal') ? null : 'basal'; return vis('ie') ? null : 'ie'; };
 let mode = '', since = 0;
 function bar() {
-  const F = S.F, on = !!F && !S.U && isBolus(F), b = $('bar'); $('nav').hidden = !!(S.F || S.U); document.body.classList.toggle('mitbar', on); b.hidden = !on; if (!on) return;
+  const F = S.F, on = !!F && !S.U && isBolus(F), b = $('bar'); $('nav').hidden = !!(S.F || S.U); document.body.classList.toggle('mitbar', on); b.hidden = !on; $('bx').hidden = true; b.classList.toggle('wz', on && wiz(F)); if (!on) return;
+  $('bd').hidden = wiz(F); if (wiz(F)) { b.classList.remove('r'); return wbar(); }
   const g = val(F.ie), ab = g != null && F.calc != null && Math.abs(g - F.calc) >= .5, warn = F.hypo ? 'Erst Traubenzucker, nachmessen' : F.odd ? F.sub : ab ? `berechnet, eingetragen ${nf(g)} IE` : F.k === 'night' ? `NovoRapid, Tresiba ${nf(val(F.basal)) || '–'} IE` : doppelt() ? 'Schon eingetragen' : F.sub;
   $('bd').innerHTML = `<b>${F.calc == null ? '–' : nf(F.calc)} IE</b><span>${esc(warn || 'berechnet')}</span>`; b.classList.toggle('r', !!F.hypo);
   const m = nextField() ? 'Weiter' : 'Speichern'; if (m !== mode) { mode = m; since = performance.now(); } if (!saving) $('bn').textContent = m;
 }
 addEventListener('scroll', () => { if (S.F) bar(); }, { passive: true }); addEventListener('resize', () => bar());
-function next() { // gespeichert wird nur, wenn „Speichern“ schon mindestens eine halbe Sekunde zu sehen war
+function next() { if (wiz(S.F)) return wnext(); // gespeichert wird nur, wenn „Speichern“ schon mindestens eine halbe Sekunde zu sehen war
   const shown = $('bn').textContent, f = nextField();
   if (shown === 'Speichern' && !f) { if (performance.now() - since >= 500) save(); return; }
   if (!f) return bar();
@@ -239,9 +305,10 @@ function favList(slot) { const c = counts(); return live(favs).map(f => ({ ...f,
 function itemBox() {
   const F = S.F, L = F.it || [], sug = L.length || F.edit ? [] : favList(F.slot).slice(0, 6);
   return `${sug.length ? `<strong>Favoriten</strong><div class="sug">${sug.map(f => { const t = Food.sum(f.items.map(refresh)); return `<button data-fav="${esc(f.id)}">${esc(f.n)}<b>${nf(t.kh)} g KH</b><span>${esc(itText(f.items))}</span></button>`; }).join('')}</div>` : ''}
-  ${L.length ? `<strong>Lebensmittel</strong>${L.map((i, n) => i.h ? `<div class="it"><div class="e"><b>Von Hand eingetragen</b><b></b><span class="mut">${nf(i.k, 1)} g KH, ${nf(i.f, 1)} g Fett</span></div><button data-idel="${n}" aria-label="Von Hand eingetragen entfernen">×</button></div>` : `<div class="it"><button class="e" data-iedit="${n}"><b>${esc(i.n)}</b><b>${i.s ? 'ca. ' : ''}${nf(i.g, 0)} g</b><span class="mut">${nf(i.k * i.g / 100, 1)} g KH, ${nf(i.f * i.g / 100, 1)} g Fett</span></button><button data-idel="${n}" aria-label="${esc(i.n)} entfernen">×</button></div>`).join('')}` : ''}
+  ${itemList(L)}
   <div class="two"><button data-u="find">Lebensmittel suchen</button><button data-u="scan">Barcode scannen</button></div>${L.length ? `<button class="wide" data-u="favnew" style="margin-bottom:14px">Als Favorit merken</button>` : ''}`;
 }
+const itemList = L => L.length ? `<strong>Lebensmittel</strong>${L.map((i, n) => i.h ? `<div class="it"><div class="e"><b>Von Hand eingetragen</b><b></b><span class="mut">${nf(i.k, 1)} g KH, ${nf(i.f, 1)} g Fett</span></div><button data-idel="${n}" aria-label="Von Hand eingetragen entfernen">×</button></div>` : `<div class="it"><button class="e" data-iedit="${n}"><b>${esc(i.n)}</b><b>${i.s ? 'ca. ' : ''}${nf(i.g, 0)} g</b><span class="mut">${nf(i.k * i.g / 100, 1)} g KH, ${nf(i.f * i.g / 100, 1)} g Fett</span></button><button data-idel="${n}" aria-label="${esc(i.n)} entfernen">×</button></div>`).join('')}` : '';
 function apply(all4) { // Summen in die Felder übernehmen; von Hand geänderte Felder bleiben
   const F = S.F; if (all4) F.man = {}; const t = Food.sum(F.it);
   for (const k of NUT) if (!F.man[k]) F.x[k] = F.it.length ? String(t[k]).replace('.', ',') : '';
@@ -334,7 +401,7 @@ const stepBack = () => { camOff(); const p = S.U.prev; S.U = p && p.t !== 'scan'
 const leave = () => { camOff(); S.U = S.F ? null : { t: 'manage' }; render(); };
 function foodClick(D, b) {
   const F = S.F, U = S.U;
-  if (D.fav) { const f = favs[D.fav]; mitHand(f.items.map(refresh)).then(L => { if (!L) return; F.it = L; F.fav = L[0].h ? null : D.fav; apply(true); keep(); render(); }); return true; }
+  if (D.fav) { const f = favs[D.fav]; mitHand(f.items.map(refresh)).then(L => { if (!L) return; F.it = L; F.fav = L[0].h ? null : D.fav; apply(true); if (wiz(F)) return go(3); keep(); render(); }); return true; }
   if (D.idel) { const old = { it: [...F.it], fav: F.fav, man: { ...F.man }, x: { ...F.x } }, [w] = F.it.splice(+D.idel, 1); F.fav = null; F.touched = true; apply(!F.it.length); render(); say(`${w.n} entfernt`, 8000, () => { if (S.F === F && !S.U) { Object.assign(F, old); keep(); render(); } }); return true; }
   if (D.iedit) { const i = F.it[+D.iedit]; toAmt({ ...i, own: !!(i.ref && foods[i.ref] && !foods[i.ref].del), id: i.ref, pn: foods[i.ref]?.pn, pg: foods[i.ref]?.pg }, nf(i.g).replace('.', ''), !!i.s, +D.iedit); return true; }
   if (D.res) { toAmt(U.r[+D.res]); return true; }
@@ -441,7 +508,7 @@ async function put(m, id, e) { const f = await Sync.write(m, id, e); months[m] =
 const errT = () => 'Nicht gespeichert. Bitte noch einmal versuchen.';
 async function save() {
   if (saving) return; const F = S.F; overMidnight();
-  const bad = (t, id) => { say(t, 8000); if (id && $(id)) { $(id).focus(); $(id).scrollIntoView({ block: 'center' }); } }, e = { k: F.k, d: F.d || today(), t: F.t || (F.edit || (F.d && F.d !== today()) ? '' : now()) };
+  const bad = (t, id) => { if (wiz(F)) go(!id || id === 'bz' ? 1 : id === 'ie' || id === 'gap' ? 3 : 2); say(t, 8000); if (id && $(id)) { $(id).focus(); $(id).scrollIntoView({ block: 'center' }); } }, e = { k: F.k, d: F.d || today(), t: F.t || (F.edit || (F.d && F.d !== today()) ? '' : now()) };
   if (e.d > today()) return bad('Das Datum liegt in der Zukunft.');
   if (e.d === today() && e.t > now()) return bad('Die Uhrzeit liegt in der Zukunft. Bitte oben ändern.');
   const numK = ['bz', 'kh', 'fat', 'pr', 'kc', 'gap', 'sys', 'dia', 'pul', 'kg', 'blut'];
@@ -465,7 +532,7 @@ async function save() {
   saving = true; const b = $('bar').hidden ? document.querySelector('[data-a=save]') : $('bn'); if (b) { b.disabled = true; b.textContent = 'Wird gespeichert …'; }
   try { await put(m, id, e); if (om && om !== m) await put(om, id, { del: true }); setDraft(dkey(F)); S.F = null; lock = performance.now() + 500; if (b) b.disabled = false; render(); scrollTo(0, 0); say(`${SL[F.slot] || KIND[F.k]} für ${tag(e.d)} gespeichert${isBolus(F) ? ': ' + (e.ie == null ? 'ohne Dosis' : nf(e.ie) + ' IE NovoRapid') + (e.basal ? `, ${nf(e.basal)} IE Tresiba` : '') : ''}`, 8000); }
   catch (x) { say(errT(x), 9000); if (b) { b.disabled = false; b.textContent = 'Speichern'; } }
-  saving = false;
+  saving = false; if (S.F) bar();
 }
 async function del(b) {
   if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Wirklich löschen?'; return; }
@@ -532,6 +599,13 @@ document.addEventListener('click', ev => {
   else if (D.pdel) pdel(D.pdel);
   else if (D.a === 'close') closeForm();
   else if (D.a === 'next') next();
+  else if (D.key) { const i = $('bz'), v = i.value.trim(); i.value = D.key === 'c' ? '' : D.key === 'd' ? v.slice(0, -1) : v.length < 3 ? v + D.key : v; i.dispatchEvent(new Event('input', { bubbles: true })); }
+  else if (D.go) go(+D.go);
+  else if (D.a === 'prev') prev();
+  else if (D.a === 'alle') { S.F.alle = true; render(); }
+  else if (D.a === 'hand') { S.F.hand = true; render(); $('kh').focus(); }
+  else if (D.a === 'nix') { const F = S.F; if (val(F.x.bz) == null) return say('Ohne Blutzucker und ohne Essen gibt es nichts zu berechnen.'); F.x.kh = '0'; F.nix = F.touched = true; go(3); }
+  else if (D.a === 'am') { S.F.am = true; $('giv').hidden = false; bar(); $('giv').scrollIntoView({ block: 'center' }); }
   else if (D.a === 'todose') { $('pan').scrollIntoView({ block: 'start' }); bar(); }
   else if (D.a === 'undo') { const f = undo; $('msg').hidden = true; undo = null; f?.(); }
   else if (D.a === 'resume') resume(D.k);
@@ -540,7 +614,7 @@ document.addEventListener('click', ev => {
   else if (D.day) { const F = S.F; F.touched = true; F.w = D.day === 'a' ? 'a' : 'o'; if (D.day !== 'a') { F.d = D.day === 'h' ? '' : gestern(); F.t = ''; } render(); }
   else if (D.a === 'take') { const F = S.F; F.ie = nf(F.calc); F.tIe = !!F.edit; F.touched = true; $('ie').value = F.ie; keep(); after(); }
   else if (D.a === 'nowt') { S.F.t = now(); keep(); render(); }
-  else if (D.a === 'none') { const F = S.F; F.ie = '0'; F.tIe = F.touched = true; $('ie').value = '0'; keep(); after(); }
+  else if (D.a === 'none') { const F = S.F; if (wiz(F) && F.s === 3 && F.k === 'night') { F.basal = ''; F.tBa = F.touched = true; $('basal').value = ''; keep(); return after(); } F.ie = '0'; F.tIe = F.touched = true; $('ie').value = '0'; keep(); after(); }
   else if (D.a === 'pclose') { S.P = null; render(); }
   else if (D.a === 'save') save(); else if (D.a === 'del') del(b);
 });
