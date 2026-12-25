@@ -1,5 +1,5 @@
 // Legt die App komplett auf dem Gerät ab, damit sie ohne Internet startet.
-const TEST = location.pathname.includes('/test/'), P = TEST ? 'probe-tagebuch-' : 'tagebuch-', V = P + 'v5';
+const TEST = location.pathname.includes('/test/'), P = TEST ? 'probe-tagebuch-' : 'tagebuch-', V = P + 'v6';
 const FILES = ['./', 'index.html', 'calc.js', 'sync.js', 'food.js', 'app.js', 'bls.json', 'zxing.min.js', 'xlsx.full.min.js', 'f400.woff2', 'f700.woff2', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 importScripts('sync.js');
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

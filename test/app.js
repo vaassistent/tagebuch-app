@@ -1,5 +1,5 @@
 {
-const VERSION = 5; // zusammen mit V in sw.js erhöhen
+const VERSION = 6; // zusammen mit V in sw.js erhöhen
 const $ = id => document.getElementById(id), app = $('app');
 const SL = { frueh: 'Frühstück', mittag: 'Mittagessen', abend: 'Abendessen', snack: 'Snack', nacht: 'Zur Nacht' };
 const ORD = { frueh: 1, mittag: 2, snack: 3, abend: 4, nacht: 5 };
