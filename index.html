@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>Diabetes Tagebuch</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#1b1714">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+@font-face{font-family:"Atkinson Hyperlegible";src:url(f400.woff2);font-weight:400}@font-face{font-family:"Atkinson Hyperlegible";src:url(f700.woff2);font-weight:700}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#14110f);--ink:light-dark(#1b1714,#f6f1ec);--mut:light-dark(#5c534c,#b9aea5);--line:light-dark(#cfc6be,#4a423c);--soft:light-dark(#f4efea,#231e1a);--meal:light-dark(#b53d07,#b53d07);--mealt:light-dark(#a83604,#ff9a66);--night:light-dark(#1d5c3c,#1d5c3c);--nightt:light-dark(#1d5c3c,#7fd0a4);--warn:light-dark(#ffe58a,#ffe08a);--bad:light-dark(#b3001b,#ff8d98)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:19px/1.45 "Atkinson Hyperlegible",Verdana,sans-serif;overflow-x:clip;padding-bottom:96px}
+main{max-width:720px;margin:auto;padding:16px}
+h1{font-size:32px;line-height:1.1;margin:8px 0 16px}h2{font-size:24px;line-height:1.2;margin:28px 0 10px}p{margin:0 0 12px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:52px;border-radius:12px;border:2px solid var(--line);background:var(--bg);padding:8px 16px;font-weight:700}
+input,select,textarea{width:100%;min-height:56px;border:2px solid var(--mut);border-radius:12px;background:var(--bg);padding:8px 12px}
+:focus-visible{outline:4px solid var(--mealt);outline-offset:2px}
+.mut{color:var(--mut);font-size:17px}.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}.wide{width:100%}.big{min-height:68px;font-size:23px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+nav{position:fixed;inset:auto 0 0 0;background:var(--ink);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));z-index:5;padding:6px max(6px,calc(50% - 354px))}
+nav button{background:none;border:0;color:var(--bg);padding:6px 2px;min-height:60px;font-size:17px}nav button[aria-current=true]{background:var(--bg);color:var(--ink)}
+#net{background:var(--warn);color:#1b1714;padding:10px 16px;text-align:center}
+.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pick button{background:var(--meal);color:#fff;border:0;border-radius:18px;min-height:148px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;padding:16px;font-size:22px;line-height:1.15}
+.pick button span{font-size:17px;font-weight:400;line-height:1.3}.pick .n{grid-column:1/-1;background:var(--night);min-height:104px}
+.row{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:14px}.row.t{grid-template-columns:repeat(3,minmax(0,1fr))}
+label{display:block;font-weight:700}label small{font-weight:400;font-size:16px;color:var(--mut);display:block}
+.row.k input{font-size:32px;font-weight:700;min-height:72px}
+.when{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.dose{background:var(--meal);color:#fff;border-radius:18px;padding:18px;margin:6px 0 16px}.dose.n{background:var(--night)}.dose.z2{background:#234a86}.dose.z2 .z{font-size:46px}.dose.z2 .z small{font-size:22px}
+.dose .z{font-size:68px;line-height:1;font-weight:700;margin:4px 0 12px}.dose .z small{font-size:28px}
+.dose dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;border-top:2px solid #ffffff66;padding-top:12px}.dose dd{margin:0;font-weight:700;text-align:right}
+.w{background:var(--warn);color:#1b1714;border-radius:12px;padding:12px 14px;margin:0 0 10px}.w b{display:block}
+.w.r{background:#b3001b;color:#fff}
+.step{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:8px;align-items:center;margin:6px 0 14px}.step button{font-size:30px;padding:0;min-height:64px}.step input{text-align:center;font-size:26px;font-weight:700;min-height:64px}
+details{margin:0 0 16px}summary{cursor:pointer;font-weight:700;min-height:48px;padding:10px 0}
+.day{margin:22px 0 0;font-size:21px;border-bottom:3px solid var(--ink);padding-bottom:4px}
+.e{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0;font-weight:400;background:none}
+.e b.i{font-size:22px;color:var(--mealt)}.e b.i.n{color:var(--nightt)}.e .mut{grid-column:1/-1;overflow-wrap:anywhere}
+.mon{display:grid;grid-template-columns:60px minmax(0,1fr) 60px;align-items:center;text-align:center;font-size:23px;font-weight:700;margin-bottom:10px}.mon button{padding:0;font-size:26px}
+.f{border-top:3px solid var(--ink);padding:12px 0 16px}.f .top{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center}.f .top b{font-size:34px}
+.ed{background:var(--soft);border-radius:14px;padding:14px;margin-top:10px}.seg{display:grid;gap:8px;margin-bottom:12px}.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.h{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:4px 0}.h button{min-height:44px;border:0;color:var(--bad);padding:4px}
+.btns{display:grid;gap:12px;margin:14px 0}#msg{position:fixed;inset:auto 16px 92px;max-width:688px;margin:auto;background:var(--ink);color:var(--bg);border-radius:14px;padding:14px 18px;z-index:9;font-weight:700;border:2px solid var(--bg)}
+@media(max-width:380px){.pick button{font-size:19px;padding:12px}}
+</style>
+<div id="net" role="status" hidden></div>
+<main id="app"><h1>Diabetes Tagebuch</h1><p>Daten werden geladen …</p></main>
+<div id="msg" role="status" aria-live="polite" hidden></div>
+<nav id="nav"><button data-v="home">Eintragen</button><button data-v="log">Tagebuch</button><button data-v="more">Werte</button><button data-v="fac">Faktoren</button></nav>
+<script src="calc.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body></html>
